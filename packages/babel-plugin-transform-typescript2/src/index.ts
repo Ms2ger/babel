@@ -22,6 +22,7 @@ import {
 } from "./global-types.ts";
 import transpileNamespace, { getFirstIdentifier } from "./namespace.ts";
 import {
+  BlockStatement,
   classPrivateProperty,
   FunctionParameter,
   isArrayExpression,
@@ -247,10 +248,10 @@ export default declare((api, opts: Options) => {
       for (const paramPath of path.get("params")) {
         if (paramPath.isTSParameterProperty()) {
           const param = paramPath.node;
-          const parameter = param.parameter;
-          if (PARSED_PARAMS.has(parameter)) continue;
-          PARSED_PARAMS.add(parameter);
-          let id = translateFunctionParameter(parameter, path);
+          const parameter = paramPath.get("parameter");
+          if (PARSED_PARAMS.has(parameter.node)) continue;
+          PARSED_PARAMS.add(parameter.node);
+          let id = translateFunctionParameter(parameter);
           if (!isIdentifier(id)) {
             throw paramPath.buildCodeFrameError(
               "Parameter properties can not be destructuring patterns.",
@@ -289,21 +290,21 @@ export default declare((api, opts: Options) => {
     }
     return arg;
   }
-  function translateFunctionParameter(param: t.FunctionParameter, path: NodePath):
+  function translateFunctionParameter(path: NodePath<t.FunctionParameter>):
     (t.ArrayPattern | t.Identifier | t.ObjectPattern | t.RestElement) // TODO review - all of those?
   {
-    if (isVoidPattern(param)) {
+    if (isVoidPattern(path.node)) {
       throw new Error("Void patterns not supported");
     }
-    if (isAssignmentPattern(param)) {
-      if (!isIdentifier(param.left) && !isArrayPattern(param.left) && !isObjectPattern(param.left)) {
-        throw path.buildCodeFrameError(`Assignment pattern in function parameter not supported with LHS of type ${param.left.type}`);
+    if (isAssignmentPattern(path.node)) {
+      if (!isIdentifier(path.node.left) && !isArrayPattern(path.node.left) && !isObjectPattern(path.node.left)) {
+        throw path.buildCodeFrameError(`Assignment pattern in function parameter not supported with LHS of type ${path.node.left.type}`);
       }
       let typeAnnotation: t.TSTypeAnnotation | undefined;
-      if (param.left.typeAnnotation) {
-        typeAnnotation = translateTypeAnnotation(param.left.typeAnnotation);
-      } else if (isIdentifier(param.left)) {
-        let inferred = inferType(param.right, path, InferApproach.Widen);
+      if (path.node.left.typeAnnotation) {
+        typeAnnotation = translateTypeAnnotation(path.node.left.typeAnnotation);
+      } else if (isIdentifier(path.node.left)) {
+        let inferred = inferType(path.get("right"), InferApproach.Widen);
         if (!inferred) {
           throw path.buildCodeFrameError("Could not infer type from RHS of assignment pattern");
         }
@@ -311,49 +312,54 @@ export default declare((api, opts: Options) => {
       } else {
         typeAnnotation = undefined;
       }
-      param = param.left;
-      param.optional = true;
-      param.typeAnnotation = typeAnnotation;
+      path.replaceWith(path.node.left);
+      path.node.optional = true;
+      path.node.typeAnnotation = typeAnnotation;
     }
-    if (!param.typeAnnotation) {
+    if (!path.node.typeAnnotation) {
       throw path.buildCodeFrameError(`Explicit parameter type is required`);
     }
     // if (isIdentifier(param)) {
     //   return param;
     // }
     // throw new Error(`translateFunctionParameter found ${param.type}`)
-    return param;
+    return path.node;
   }
-  function inferFunctionType(declaration: t.Function, path: NodePath, approach: InferApproach): [
+  function inferFunctionType(declaration: NodePath<t.Function>, approach: InferApproach): [
       TSTypeParameterDeclaration | null | undefined,
       (t.ArrayPattern | t.Identifier | t.ObjectPattern | t.RestElement)[], // TODO review - all of those?
       t.TSTypeAnnotation | null | undefined
   ] {
-    function getOnlyReturn(declaration: t.Function): t.Expression | undefined {
-      let type: "FunctionDeclaration" | "FunctionExpression" | "ObjectMethod" | "ArrowFunctionExpression" | "ClassMethod" | "ClassPrivateMethod" = declaration.type
-      if (isExpression(declaration.body)) {
-        if (!isArrowFunctionExpression(declaration)) {
+    function getOnlyReturn(declaration: NodePath<t.Function>): NodePath<t.Expression> | undefined {
+      let body: NodePath<t.BlockStatement | t.Expression> = declaration.get("body");
+      if (body.isExpression()) {
+        if (!declaration.isArrowFunctionExpression()) {
           throw new Error("How did this get here?")
         }
-        return declaration.body;
+        return body;
       }
-      let returns: t.ReturnStatement[] = declaration.body.body.filter(isReturnStatement);
+      const statements: NodePath<t.Statement>[] = body.get("body");
+      let returns: NodePath<t.ReturnStatement>[] = statements.filter(
+        t => t.isReturnStatement()
+      );
       if (returns.length === 1) {
-        return returns[0].argument ?? undefined;
+        return returns[0].get("argument") ?? undefined;
       }
     }
-    if (!declaration.params.every(p => isFunctionParameter(p))) {
-      throw new Error(`Unexpected parameter property`)
+    for (const param of declaration.get("params")) {
+      if (!param.isFunctionParameter()) {
+        throw param.buildCodeFrameError(`Unexpected parameter property`)
+      }
     }
     let returnType;
-    if (declaration.returnType) {
-      returnType = translateTypeAnnotation(declaration.returnType);
+    if (declaration.node.returnType) {
+      returnType = translateTypeAnnotation(declaration.node.returnType);
     } else {
       // Seems to be unsupported, unsure why.
-      if (!isObjectMethod(declaration) || approach !== InferApproach.Const) {
+      if (!isObjectMethod(declaration.node) || approach !== InferApproach.Const) {
         let ret = getOnlyReturn(declaration);
-        if (ret) {
-          let inferred = inferType(ret, path, InferApproach.Widen);
+        if (ret?.node) {
+          let inferred = inferType(ret, InferApproach.Widen);
           console.log("inferred from return statement", inferred)
           if (inferred) {
             returnType = tsTypeAnnotation(inferred);
@@ -361,9 +367,10 @@ export default declare((api, opts: Options) => {
         }
       }
     }
+    const params: NodePath<t.FunctionParameter>[] = declaration.get("params");
     return [
-      translateTypeParameters(declaration.typeParameters), // TODO test type parameters
-      declaration.params.map(p => translateFunctionParameter(p as FunctionParameter, path)),
+      translateTypeParameters(declaration.node.typeParameters), // TODO test type parameters
+      params.map(p => translateFunctionParameter(p)),
       returnType,
     ]
   }
@@ -401,23 +408,23 @@ export default declare((api, opts: Options) => {
     Widen,
     Const,
   }
-  function inferType(declaration: t.Statement | t.Expression, path: NodePath, approach: InferApproach = InferApproach.Default): TSType | undefined {
+  function inferType(path: NodePath<t.Statement | t.Expression>, approach: InferApproach = InferApproach.Default): TSType | undefined {
     // console.log("inferType:", declaration)
-    if (!declaration) {
-      throw new Error("Missing declaration in inferType()")
+    if (!path.node) {
+      throw new Error("Missing declaration in inferType() " + new Error().stack)
     }
     // TODO: similar code elsewhere
-    if (isTSAsExpression(declaration)) {
-      const typeAnnotation = declaration.typeAnnotation;
+    if (isTSAsExpression(path.node)) {
+      const typeAnnotation = path.node.typeAnnotation;
       if (isTSTypeReference(typeAnnotation) && typeAnnotation.typeName.name === "const") {
-        const inferred = inferType(declaration.expression, path, InferApproach.Const);
+        const inferred = inferType(path.get("expression"), InferApproach.Const);
         // console.log(inferred);
         return inferred;
       }
       return typeAnnotation;
     }
-    if (isFunction(declaration)) {
-      const [typeParameters, params, returnType] = inferFunctionType(declaration, path, approach);
+    if (isFunction(path.node)) {
+      const [typeParameters, params, returnType] = inferFunctionType(path, approach);
       if (!returnType) {
         throw path.buildCodeFrameError(`Explicit return type is required`);
       }
@@ -428,16 +435,16 @@ export default declare((api, opts: Options) => {
       )
     }
 
-    if (isArrayExpression(declaration)) {
+    if (isArrayExpression(path.node)) {
       if (approach !== InferApproach.Const) {
         throw new Error("Can't infer array type unless it's const")
       }
       let elementTypes: t.TSType[] = [];
-      for (const elt of declaration.elements) {
-        if (isSpreadElement(elt)) {
+      for (const elt of path.get("elements")) {
+        if (elt.isSpreadElement()) {
           throw new Error("Can't infer array type with spread element")
         }
-        let inferred = elt ? inferType(elt, path, approach) : tsUndefinedKeyword();
+        let inferred = elt.node ? inferType(elt, approach) : tsUndefinedKeyword();
         if (!inferred) {
           throw new Error("Can't infer type for array element");
         }
@@ -449,16 +456,16 @@ export default declare((api, opts: Options) => {
       return t.tsTypeOperator(tupleType, "readonly");
     }
 
-    switch (declaration.type) {
+    switch (path.node.type) {
       case "TemplateLiteral": {
-        let string = ensureConstantTemplateLiteral(declaration);
+        let string = ensureConstantTemplateLiteral(path.node);
         if (approach === InferApproach.Widen) {
           return tsStringKeyword();
         }
         return tsLiteralType(stringLiteral(string));
       }
       case "UnaryExpression": {
-        const {operator: op, argument: arg} = declaration;
+        const {operator: op, argument: arg} = path.node;
         // These seem to be the only cases ts supports.
         if (op === "+") {
           if (arg.type !== "NumericLiteral") {
@@ -476,7 +483,7 @@ export default declare((api, opts: Options) => {
           if (approach === InferApproach.Widen) {
             return arg.type === "NumericLiteral" ? tsNumberKeyword() : tsBigIntKeyword();
           }
-          return tsLiteralType(t.cloneNode(declaration));
+          return tsLiteralType(t.cloneNode(path.node));
         }
         throw path.buildCodeFrameError(`Unary operator ${op} not supported`);
       }
@@ -484,43 +491,43 @@ export default declare((api, opts: Options) => {
         if (approach === InferApproach.Widen) {
           return tsStringKeyword();
         }
-        return tsLiteralType(t.cloneNode(declaration));
+        return tsLiteralType(t.cloneNode(path.node));
       }
       case "NumericLiteral": {
         if (approach === InferApproach.Widen) {
           return tsNumberKeyword();
         }
-        return tsLiteralType(t.cloneNode(declaration));
+        return tsLiteralType(t.cloneNode(path.node));
       }
       case "BigIntLiteral": {
         if (approach === InferApproach.Widen) {
           return tsBigIntKeyword();
         }
-        return tsLiteralType(t.cloneNode(declaration));
+        return tsLiteralType(t.cloneNode(path.node));
       }
       case "BooleanLiteral": {
         if (approach === InferApproach.Widen) {
           return tsBooleanKeyword();
         }
-        return tsLiteralType(t.cloneNode(declaration));
+        return tsLiteralType(t.cloneNode(path.node));
       }
       case "NullLiteral": {
         return tsNullKeyword();
       }
       case "ObjectExpression": {
         // TODO rm PrivateName
-        let members = declaration.properties.map((prop: t.ObjectProperty | t.ObjectMethod | t.SpreadElement) => {
+        let members = (path.get("properties") as NodePath<t.ObjectProperty | t.ObjectMethod | t.SpreadElement>[]).map((prop) => {
           // TODO factor out
-          if (isSpreadElement(prop)) {
+          if (prop.isSpreadElement()) {
             throw new Error(`Object with spread assignment not supported`);
           }
-          if (isPrivateName(prop.key)) {
+          if (isPrivateName(prop.node.key)) {
             throw new Error(`Unexpected private name`);
           }
-          let key = t.cloneNode(prop.key);
+          let key = t.cloneNode(prop.node.key);
           let symbol;
           let computed = false;
-          if (prop.computed) {
+          if (prop.node.computed) {
             if (isStringLiteral(key) || isTemplateLiteral(key)) {
               const id = isStringLiteral(key) ? key.value : ensureConstantTemplateLiteral(key);
               key = isValidIdentifier(id) ? t.identifier(id) : t.stringLiteral(id);
@@ -555,8 +562,8 @@ export default declare((api, opts: Options) => {
             }
           }
           let signature;
-          if (isObjectMethod(prop)) {
-            let [typeParameters, params, returnType] = inferFunctionType(prop, path, approach)
+          if (prop.isObjectMethod()) {
+            let [typeParameters, params, returnType] = inferFunctionType(prop, approach)
             if (!returnType) {
               throw path.buildCodeFrameError(`Explicit return type is required for method ${generate(key).code}`)
             }
@@ -567,13 +574,12 @@ export default declare((api, opts: Options) => {
               returnType,
             );
           } else {
-            if (!prop.value) {
+            if (!prop.node.value) {
               console.log(key)
               throw 1;
             }
             const inferred = inferType(
-              prop.value,
-              path,
+              prop.get("value"),
               approach === InferApproach.Const ? InferApproach.Const : InferApproach.Widen // XXX check approach
             );
             if (!inferred) {
@@ -594,7 +600,7 @@ export default declare((api, opts: Options) => {
         return literal;
       }
       case "Identifier": {
-        if (declaration.name === "undefined") {
+        if (path.node.name === "undefined") {
           let check = path.scope.getBinding("undefined");
           // TODO check it's real: You could use scope.hasBinding passing `noGlobals: true` to it
           console.log(`Found identifier undefined, binding=`, check)
@@ -863,9 +869,9 @@ export default declare((api, opts: Options) => {
             ]);
             path.scope.registerBinding("const", path); // TODO check
           }
-          let {node} = path;
-          if (!isFunctionDeclaration(node.declaration)) {
-            let inferred = inferType(node.declaration, path);
+          let declaration = path.get("declaration");
+          if (!declaration.isFunctionDeclaration()) {
+            let inferred = inferType(declaration);
             if (inferred && isTSLiteralType(inferred)) {
               addExplicitVariable(inferred);
             }
@@ -877,7 +883,7 @@ export default declare((api, opts: Options) => {
 
       FunctionDeclaration: {
         enter(path) {
-          let node = path.node;
+          const node = path.node;
           console.log(`---FunctionDeclaration ${path.node.id?.name}`)
           let [isExport, isDefaultExport] = isExported(path);
           console.log(`isExport=${isExport}`)
@@ -888,7 +894,7 @@ export default declare((api, opts: Options) => {
           }
           console.log("    -- not skipping")
           // dts("FunctionDeclaration", `function ${node.id?.name ?? ""}(): `);
-          let [typeParameters, params, returnType] = inferFunctionType(node, path, InferApproach.Default);
+          let [typeParameters, params, returnType] = inferFunctionType(path, InferApproach.Default);
           if (!returnType) {
             throw new Error(`Must declare the return type of function ${node.id?.name ?? ""}`);
           }
@@ -979,8 +985,7 @@ export default declare((api, opts: Options) => {
               throw declPath.buildCodeFrameError(`Type annotation required for ${path.node.kind} ${declarator.id.name}`);
             }
             const inferred = inferType(
-              declarator.init,
-              declPath,
+              declPath.get("init"),
               path.node.kind === "const" ? InferApproach.Default : InferApproach.Widen
             );
             if (!inferred) {
@@ -1056,18 +1061,19 @@ export default declare((api, opts: Options) => {
           path.node.accessibility = null;
         }
         if (!path.node.typeAnnotation) {
-          if (!path.node.value) {
+          const valuePath = path.get("value");
+          if (!valuePath.node) {
             throw path.buildCodeFrameError("Found class property without type annotation or value")
           }
-          let value = path.node.value;
           if (path.node.readonly && !path.node.optional) {
-            const newValue = isLiteralOrCloseEnough(value);
+            const newValue = isLiteralOrCloseEnough(valuePath.node);
             if (newValue !== undefined) {
-              path.node.value = value = newValue;
+              path.node.value = newValue;
               return;
             }
           }
-          let inferred = inferType(value, path,
+          const value = valuePath.node;
+          let inferred = inferType(valuePath,
             path.node.readonly ? InferApproach.Default : InferApproach.Widen);
           if (!inferred) {
             throw path.buildCodeFrameError("Found class property without type annotation")
@@ -1113,7 +1119,7 @@ export default declare((api, opts: Options) => {
           path.skip();
           return;
         }
-        const [typeParameters, params, returnType] = inferFunctionType(node, path, InferApproach.Default);
+        const [typeParameters, params, returnType] = inferFunctionType(path, InferApproach.Default);
         if (node.kind === "method" && !returnType && node.accessibility !== "private") {
           throw new Error(`Must declare the return type of method`);
         }
@@ -1231,7 +1237,7 @@ export default declare((api, opts: Options) => {
                 methods.get.node.returnType = t.cloneNode(paramType);
                 inferred = paramType;
               } else {
-                let inferred2 = inferFunctionType(methods.get.node, path, InferApproach.Default)[2];
+                let inferred2 = inferFunctionType(methods.get, InferApproach.Default)[2];
                 if (!inferred2) {
                   throw path.buildCodeFrameError("At least one of getter and setter should have a type annotation");
                 }
@@ -1262,7 +1268,6 @@ export default declare((api, opts: Options) => {
                 inferred
               );
               methods.get.replaceWith(newNode);
-
             }
             if (methods.set) {
               const newNode = translateClassMethod(
@@ -1273,9 +1278,7 @@ export default declare((api, opts: Options) => {
                 null
               );
               methods.set.replaceWith(newNode);
-
             }
-
           }
 
           //   const getterOrSetter = gettersAndSetters.get(node.key);
