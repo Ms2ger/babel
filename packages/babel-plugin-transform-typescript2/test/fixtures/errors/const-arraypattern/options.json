@@ -1,0 +1,5 @@
+{
+  "sourceType": "module",
+  "plugins": ["transform-typescript2"],
+  "throws": "Can't export const with non-identifier id"
+}

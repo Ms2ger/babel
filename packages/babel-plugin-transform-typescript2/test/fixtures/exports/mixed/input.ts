@@ -44,7 +44,6 @@ export type cat = number;
 export declare var x1: number;
 declare var x2: number;
 var x3: number = 3;
-export var [y1, y2]: number[] = [3, 4];
 
 export declare class C1 {
   f1: string;

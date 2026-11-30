@@ -969,18 +969,16 @@ export default declare((api, opts: Options) => {
         // console.log("VariableDeclaration: before=", path.node.declarations)
         for (const declPath of path.get("declarations")) {
           const decl = declPath.node;
-          if (!isIdentifier(decl.id)) {
-            // TODO test
-            console.log(`Removing ${path.node.kind} with non-identifier id`)
-            declPath.remove();
-            continue;
-          }
           // TODO replace by liveness check
           let [isExport, isDefaultExport] = isExported(path);
-          if (!(isExport || isDefaultExport || isReachableFromExport(decl.id.name, path.scope))) {
+          if (!(isExport || isDefaultExport ||
+              (isIdentifier(decl.id) && isReachableFromExport(decl.id.name, path.scope)))) {
             console.log(`Removing ${path.node.kind} ${decl.id.name}`)
             declPath.remove();
             continue;
+          }
+          if (!isIdentifier(decl.id)) {
+            throw declPath.buildCodeFrameError(`Can't export ${path.node.kind} with non-identifier id`);
           }
           let init: t.Expression | undefined;
           let id = t.cloneNode(decl.id);

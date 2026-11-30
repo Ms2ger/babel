@@ -1,0 +1,5 @@
+{
+  "sourceType": "module",
+  "plugins": ["transform-typescript2"],
+  "throws": "Can't export let with non-identifier id"
+}

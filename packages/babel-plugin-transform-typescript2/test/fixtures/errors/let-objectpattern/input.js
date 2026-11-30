@@ -1,0 +1,1 @@
+export let {z: z} = {z: 1}
