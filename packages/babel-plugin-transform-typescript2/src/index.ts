@@ -1043,10 +1043,10 @@ export default declare((api, opts: Options) => {
       ClassProperty(path) {
         if (path.node.computed) {
           // TODO verify if this is missing any allowed case.
-          let key = path.node.key;
-          if (isLiteralOrCloseEnough(key)) {
+          let key = path.get("key");
+          if (isLiteralOrCloseEnough(key.node)) {
 
-          } else if (referenceToGlobalSymbol(key)) {
+          } else if (referenceToGlobalSymbol(key.node)) {
 
           } else {
             throw path.buildCodeFrameError(`Computed property name not supported on class property`);
