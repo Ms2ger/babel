@@ -624,12 +624,12 @@ export default declare((api, opts: Options) => {
     returnType: t.TSTypeAnnotation | null | undefined,
   ): t.TSDeclareMethod {
     const node = path.node;
-    let key = node.key;
+    const key = path.get("key");
     if (node.computed) {
       // TODO verify if this is missing any allowed case.
-      if (isLiteralOrCloseEnough(key)) {
+      if (isLiteralOrCloseEnough(key.node)) {
 
-      } else if (referenceToGlobalSymbol(key)) {
+      } else if (referenceToGlobalSymbol(key.node)) {
 
       } else {
         throw path.buildCodeFrameError(`Computed property name not supported on class method`);
@@ -643,7 +643,7 @@ export default declare((api, opts: Options) => {
       node.accessibility === "private" ? [] : params,
       t.cloneNode(returnType)
     );
-    newNode.key = t.cloneNode(key); // TODO avoiding validation issue because the `tsDeclareMethod` implementation doesn't support computed properties
+    newNode.key = t.cloneNode(key.node); // TODO avoiding validation issue because the `tsDeclareMethod` implementation doesn't support computed properties
     newNode.computed = node.computed; // TODO weird things happening with type annotation
     // TODO restrict keys like in ObjectExpression
     // console.log("~~~ClassMethod: ", node.key, node.accessibility === "private", newNode.returnType)
