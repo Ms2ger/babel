@@ -62,6 +62,7 @@ import {
   TSTypeAnnotation,
   tsTypeLiteral,
   TSTypeParameter,
+  tsTypeParameterDeclaration,
   TSTypeParameterDeclaration,
   tsUndefinedKeyword,
   tsUnionType,
@@ -613,9 +614,9 @@ export default declare((api, opts: Options) => {
   function translateClassMethod(
     node: t.ClassMethod,
     path: NodePath,
-    typeParameters,
-    params,
-    returnType,
+    typeParameters: t.TSTypeParameterDeclaration | null | undefined,
+    params: (t.TSParameterProperty | t.FunctionParameter)[],
+    returnType: t.TSTypeAnnotation | null | undefined,
   ): t.TSDeclareMethod {
     let key = node.key;
     if (node.computed) {
@@ -1204,7 +1205,7 @@ export default declare((api, opts: Options) => {
               }
             }
             if (!found) {
-              const methods = {};
+              const methods: { get?: NodePath<t.ClassMethod>, set?: NodePath<t.ClassMethod> } = {};
               if (node.kind === "get") {
                 methods.get = child;
               } else {
@@ -1215,21 +1216,26 @@ export default declare((api, opts: Options) => {
           });
           console.log(`class ${path.node.id?.name}:`, gettersAndSetters)
           for (const [_, methods] of gettersAndSetters) {
+            let inferred: t.TSTypeAnnotation | t.TypeAnnotation /*TODO*/;
             if (methods.get && methods.set) {
               let returnType = methods.get.node.returnType;
               let paramType = (methods.set.node.params[0] as t.ArrayPattern | t.AssignmentPattern | t.Identifier | t.ObjectPattern | t.RestElement).typeAnnotation;
               if (returnType && paramType) {
                 // TODO throw if mismatch
+                inferred = returnType;
               } else if (returnType) {
                 (methods.set.node.params[0] as t.ArrayPattern | t.AssignmentPattern | t.Identifier | t.ObjectPattern | t.RestElement).typeAnnotation =
                   t.cloneNode(returnType);
+                  inferred = returnType;
               } else if (paramType) {
                 methods.get.node.returnType = t.cloneNode(paramType);
+                inferred = paramType;
               } else {
-                const [_typeParams, _params, inferred] = inferFunctionType(methods.get.node, path, InferApproach.Default);
-                if (!inferred) {
+                let inferred2 = inferFunctionType(methods.get.node, path, InferApproach.Default)[2];
+                if (!inferred2) {
                   throw path.buildCodeFrameError("At least one of getter and setter should have a type annotation");
                 }
+                inferred = inferred2;
                 methods.get.node.returnType = inferred;
                 (methods.set.node.params[0] as t.ArrayPattern | t.AssignmentPattern | t.Identifier | t.ObjectPattern | t.RestElement).typeAnnotation =
                   t.cloneNode(inferred);
@@ -1239,13 +1245,36 @@ export default declare((api, opts: Options) => {
               if (!paramType) {
                 throw methods.set.buildCodeFrameError("Setter parameter should have a type annotation");
               }
+              inferred = paramType;
             } else {
               let returnType = methods.get!.node.returnType;
               if (!returnType) {
                 throw methods.get!.buildCodeFrameError("Getter should have a return type annotation");
               }
+              inferred = returnType;
             }
-            //         const newNode = translateClassMethod(node, path, typeParameters, params, returnType);
+            if (methods.get) {
+              const newNode = translateClassMethod(
+                methods.get.node,
+                methods.get,
+                /* TODO typeParameters */ null,
+                [],
+                inferred
+              );
+              methods.get.replaceWith(newNode);
+
+            }
+            if (methods.set) {
+              const newNode = translateClassMethod(
+                methods.set.node,
+                methods.set,
+                /* TODO typeParameters */ null,
+                [methods.set.node.params[0]],
+                null
+              );
+              methods.set.replaceWith(newNode);
+
+            }
 
           }
 
