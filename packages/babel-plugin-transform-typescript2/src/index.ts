@@ -67,7 +67,8 @@ import {
   TSTypeParameterDeclaration,
   tsUndefinedKeyword,
   tsUnionType,
-  TypeParameterDeclaration
+  TypeParameterDeclaration,
+  variableDeclarator
 } from "@babel/types";
 // import { Identifier } from "../../babel-generator/src/node/parentheses.ts";
 // import { ImportDeclaration } from "../../babel-generator/src/generators/modules.ts";
@@ -966,66 +967,70 @@ export default declare((api, opts: Options) => {
         }
         // console.log("VariableDeclaration:", generate(path.node).code);
         // console.log("VariableDeclaration: before=", path.node.declarations)
-        const vars = path.get("declarations").filter(declPath => {
+        for (const declPath of path.get("declarations")) {
           const decl = declPath.node;
           if (!isIdentifier(decl.id)) {
-            return false;
+            // TODO test
+            console.log(`Removing ${path.node.kind} with non-identifier id`)
+            declPath.remove();
+            continue;
           }
           // TODO replace by liveness check
           let [isExport, isDefaultExport] = isExported(path);
-          return isExport || isDefaultExport || isReachableFromExport(decl.id.name, path.scope);
-        }).map(declPath => {
-          const decl = declPath.node;
-          const declarator = t.cloneNode(decl);
-          if (!isIdentifier(declarator.id)) {
-            throw undefined;
+          if (!(isExport || isDefaultExport || isReachableFromExport(decl.id.name, path.scope))) {
+            console.log(`Removing ${path.node.kind} ${decl.id.name}`)
+            declPath.remove();
+            continue;
           }
-          if (!declarator.id.typeAnnotation) {
-            if (!declarator.init) {
-              throw declPath.buildCodeFrameError(`Type annotation required for ${path.node.kind} ${declarator.id.name}`);
+          let init: t.Expression | undefined;
+          let id = t.cloneNode(decl.id);
+          if (decl.id.typeAnnotation) {
+            init = undefined;
+            id.typeAnnotation = t.cloneNode(decl.id.typeAnnotation);
+          } else {
+            if (!decl.init) {
+              throw declPath.buildCodeFrameError(`Type annotation required for ${path.node.kind} ${decl.id.name}`);
             }
             const inferred = inferType(
               declPath.get("init"),
               path.node.kind === "const" ? InferApproach.Default : InferApproach.Widen
             );
             if (!inferred) {
-              throw declPath.buildCodeFrameError(`Type annotation required for ${path.node.kind} ${declarator.id.name}`);
+              throw declPath.buildCodeFrameError(`Type annotation required for ${path.node.kind} ${decl.id.name}`);
             }
             // TODO clean up
-            if (isTSAsExpression(declarator.init) && isTSTypeReference(declarator.init.typeAnnotation) && declarator.init.typeAnnotation.typeName.name === "const") {
+            if (isTSAsExpression(decl.init) && isTSTypeReference(decl.init.typeAnnotation) && decl.init.typeAnnotation.typeName.name === "const") {
               // export declare const a: 7;
-              declarator.id.typeAnnotation = t.tsTypeAnnotation(inferred);
-              declarator.init = null;
+              id.typeAnnotation = t.tsTypeAnnotation(inferred);
+              init = undefined;
             } else if (path.node.kind !== "const") {
               // export declare let a: 7;
-              declarator.id.typeAnnotation = t.tsTypeAnnotation(inferred);
-              declarator.init = null;
+              id.typeAnnotation = t.tsTypeAnnotation(inferred);
+              init = undefined;
             } else {
-              const e = isLiteralOrCloseEnough(declarator.init);
+              const e = isLiteralOrCloseEnough(decl.init);
               if (e === undefined) {
                 // export declare const a: 7;
-                declarator.id.typeAnnotation = t.tsTypeAnnotation(inferred);
-                declarator.init = null;
+                id.typeAnnotation = t.tsTypeAnnotation(inferred);
+                init = undefined;
               } else {
                 // export declare const a = 7;
-                declarator.init = e;
+                init = e;
               }
             }
-          } else {
-            declarator.init = null;
           }
-          return declarator;
-        });
-        // console.log("VariableDeclaration: after=", vars)
-        if (!vars.length) {
-          console.log("VariableDeclaration: removing decl")
-          path.remove();
+          let declarator = variableDeclarator(id, init ?? null);
+
+          declPath.replaceWith(declarator);
+        }
+        if (!path.node) {
+          console.log("VariableDeclaration: removed decl")
           return;
         }
-        let decl = t.variableDeclaration(path.node.kind, vars);
-        decl.declare = true;
-        path.replaceWith(decl);
-        seen.add(decl);
+        // let decl = t.variableDeclaration(path.node.kind, vars);
+        path.node.declare = true;
+        // path.replaceWith(decl);
+        seen.add(path.node);
       },
 
       VariableDeclarator({ node }) {
