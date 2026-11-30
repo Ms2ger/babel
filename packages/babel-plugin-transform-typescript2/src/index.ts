@@ -618,12 +618,12 @@ export default declare((api, opts: Options) => {
   }
 
   function translateClassMethod(
-    node: t.ClassMethod,
-    path: NodePath,
+    path: NodePath<t.ClassMethod>,
     typeParameters: t.TSTypeParameterDeclaration | null | undefined,
     params: (t.TSParameterProperty | t.FunctionParameter)[],
     returnType: t.TSTypeAnnotation | null | undefined,
   ): t.TSDeclareMethod {
+    const node = path.node;
     let key = node.key;
     if (node.computed) {
       // TODO verify if this is missing any allowed case.
@@ -1123,7 +1123,7 @@ export default declare((api, opts: Options) => {
         if (node.kind === "method" && !returnType && node.accessibility !== "private") {
           throw new Error(`Must declare the return type of method`);
         }
-        const newNode = translateClassMethod(node, path, typeParameters, params, returnType);
+        const newNode = translateClassMethod(path, typeParameters, params, returnType);
         path.replaceWith(newNode);
       },
       StaticBlock(path) {
@@ -1261,7 +1261,6 @@ export default declare((api, opts: Options) => {
             }
             if (methods.get) {
               const newNode = translateClassMethod(
-                methods.get.node,
                 methods.get,
                 /* TODO typeParameters */ null,
                 [],
@@ -1271,7 +1270,6 @@ export default declare((api, opts: Options) => {
             }
             if (methods.set) {
               const newNode = translateClassMethod(
-                methods.set.node,
                 methods.set,
                 /* TODO typeParameters */ null,
                 [methods.set.node.params[0]],
