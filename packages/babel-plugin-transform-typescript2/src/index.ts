@@ -716,6 +716,137 @@ export default declare((api, opts: Options) => {
     return [isExport, isDefaultExport];
   }
 
+  function isSameExpression(a: t.Expression, b: t.Expression): boolean {
+    function stringify(e: t.Expression): string | undefined {
+      if (t.isIdentifier(e)) {
+        return e.name;
+      }
+      if (t.isStringLiteral(e)) {
+        return e.value;
+      }
+      if (t.isNumericLiteral(e)) {
+        return String(e.value);
+      }
+      return undefined;
+    }
+    const astring = stringify(a), bstring = stringify(b);
+    if (astring !== undefined && bstring !== undefined) {
+      return astring === bstring;
+    }
+    const as = referenceToGlobalSymbol(a), bs = referenceToGlobalSymbol(b);
+    if (as && bs && isSameExpression(as, bs)) {
+      return true;
+    }
+    return false;
+  }
+  function getGettersAndSetters<T extends t.ObjectMethod | t.ClassMethod, U extends t.Node>(
+    fields: NodePath<U>[],
+    f: (v: NodePath<U>) => NodePath<T> | undefined
+  ): [t.Expression, { get?: NodePath<T>, set?: NodePath<T> }][] {
+    const gettersAndSetters: [t.Expression, { get?: NodePath<T>, set?: NodePath<T> }][] = [];
+    for (const field of fields) {
+      const child = f(field);
+      if (!child) {
+        continue;
+      }
+      const node = child.node;
+      if (node.kind !== "get" && node.kind !== "set") {
+        continue;
+      }
+      let found = false;
+      for (const [key, methods] of gettersAndSetters) {
+        if (isSameExpression(key, node.key)) {
+          found = true;
+          if (node.kind === "get") {
+            methods.get = child;
+          } else {
+            methods.set = child;
+          }
+        }
+      }
+      if (!found) {
+        const methods: { get?: NodePath<T>, set?: NodePath<T> } = {};
+        if (node.kind === "get") {
+          methods.get = child;
+        } else {
+          methods.set = child;
+        }
+        gettersAndSetters.push([node.key, methods]);
+      }
+
+    }
+    return gettersAndSetters;
+  }
+  function inferGetterAndSetterTypes<T extends t.ObjectMethod | t.ClassMethod>(
+    outerPath: NodePath,
+    gettersAndSetters: [t.Expression, { get?: NodePath<T>, set?: NodePath<T> }][],
+    f: (
+      path: NodePath<T>,
+      typeParameters: t.TSTypeParameterDeclaration | null | undefined,
+      params: (t.TSParameterProperty | t.FunctionParameter)[],
+      returnType: t.TSTypeAnnotation | null | undefined,
+    ) => t.TSDeclareMethod
+  ) {
+    for (const [_, methods] of gettersAndSetters) {
+      let inferred: t.TSTypeAnnotation | t.TypeAnnotation /*TODO*/;
+      if (methods.get && methods.set) {
+        let returnType = methods.get.node.returnType;
+        let paramType = (methods.set.node.params[0] as t.ArrayPattern | t.AssignmentPattern | t.Identifier | t.ObjectPattern | t.RestElement).typeAnnotation;
+        if (returnType && paramType) {
+          // TODO throw if mismatch
+          inferred = returnType;
+        } else if (returnType) {
+          (methods.set.node.params[0] as t.ArrayPattern | t.AssignmentPattern | t.Identifier | t.ObjectPattern | t.RestElement).typeAnnotation =
+            t.cloneNode(returnType);
+            inferred = returnType;
+        } else if (paramType) {
+          methods.get.node.returnType = t.cloneNode(paramType);
+          inferred = paramType;
+        } else {
+          let inferred2 = inferFunctionType(methods.get, InferApproach.Default)[2];
+          if (!inferred2) {
+            // TODO: this points to the class/object. Maybe pointing at either getter or setter would be better.
+            throw outerPath.buildCodeFrameError("At least one of getter and setter should have a type annotation");
+          }
+          inferred = inferred2;
+          methods.get.node.returnType = inferred;
+          (methods.set.node.params[0] as t.ArrayPattern | t.AssignmentPattern | t.Identifier | t.ObjectPattern | t.RestElement).typeAnnotation =
+            t.cloneNode(inferred);
+        }
+      } else if (methods.set) {
+        let paramType = (methods.set.node.params[0] as t.ArrayPattern | t.AssignmentPattern | t.Identifier | t.ObjectPattern | t.RestElement).typeAnnotation;
+        if (!paramType) {
+          throw methods.set.buildCodeFrameError("Setter parameter should have a type annotation");
+        }
+        inferred = paramType;
+      } else {
+        let returnType = methods.get!.node.returnType;
+        if (!returnType) {
+          throw methods.get!.buildCodeFrameError("Getter should have a return type annotation");
+        }
+        inferred = returnType;
+      }
+      if (methods.get) {
+        const newNode = f(
+          methods.get,
+          /* TODO typeParameters */ null,
+          [],
+          inferred
+        );
+        methods.get.replaceWith(newNode);
+      }
+      if (methods.set) {
+        const newNode = f(
+          methods.set,
+          /* TODO typeParameters */ null,
+          [methods.set.node.params[0]],
+          null
+        );
+        methods.set.replaceWith(newNode);
+      }
+
+    }
+  }
 
   const seen = new WeakSet();
   return {
@@ -1178,135 +1309,6 @@ export default declare((api, opts: Options) => {
           });
         },
         exit(path) {
-          function isSameExpression(a: t.Expression, b: t.Expression): boolean {
-            function stringify(e: t.Expression): string | undefined {
-              if (t.isIdentifier(e)) {
-                return e.name;
-              }
-              if (t.isStringLiteral(e)) {
-                return e.value;
-              }
-              if (t.isNumericLiteral(e)) {
-                return String(e.value);
-              }
-              return undefined;
-            }
-            const astring = stringify(a), bstring = stringify(b);
-            if (astring !== undefined && bstring !== undefined) {
-              return astring === bstring;
-            }
-            const as = referenceToGlobalSymbol(a), bs = referenceToGlobalSymbol(b);
-            if (as && bs && isSameExpression(as, bs)) {
-              return true;
-            }
-            return false;
-          }
-          function getGettersAndSetters<T extends t.ObjectMethod | t.ClassMethod, U extends t.Node>(
-            fields: NodePath<U>[],
-            f: (v: NodePath<U>) => NodePath<T> | undefined
-          ): [t.Expression, { get?: NodePath<T>, set?: NodePath<T> }][] {
-            const gettersAndSetters: [t.Expression, { get?: NodePath<T>, set?: NodePath<T> }][] = [];
-            for (const field of fields) {
-              const child = f(field);
-              if (!child) {
-                continue;
-              }
-              const node = child.node;
-              if (node.kind !== "get" && node.kind !== "set") {
-                continue;
-              }
-              let found = false;
-              for (const [key, methods] of gettersAndSetters) {
-                if (isSameExpression(key, node.key)) {
-                  found = true;
-                  if (node.kind === "get") {
-                    methods.get = child;
-                  } else {
-                    methods.set = child;
-                  }
-                }
-              }
-              if (!found) {
-                const methods: { get?: NodePath<T>, set?: NodePath<T> } = {};
-                if (node.kind === "get") {
-                  methods.get = child;
-                } else {
-                  methods.set = child;
-                }
-                gettersAndSetters.push([node.key, methods]);
-              }
-
-            }
-            return gettersAndSetters;
-          }
-          function inferGetterAndSetterTypes<T extends t.ObjectMethod | t.ClassMethod>(
-            gettersAndSetters: [t.Expression, { get?: NodePath<T>, set?: NodePath<T> }][],
-            f: (
-              path: NodePath<T>,
-              typeParameters: t.TSTypeParameterDeclaration | null | undefined,
-              params: (t.TSParameterProperty | t.FunctionParameter)[],
-              returnType: t.TSTypeAnnotation | null | undefined,
-            ) => t.TSDeclareMethod
-          ) {
-            for (const [_, methods] of gettersAndSetters) {
-              let inferred: t.TSTypeAnnotation | t.TypeAnnotation /*TODO*/;
-              if (methods.get && methods.set) {
-                let returnType = methods.get.node.returnType;
-                let paramType = (methods.set.node.params[0] as t.ArrayPattern | t.AssignmentPattern | t.Identifier | t.ObjectPattern | t.RestElement).typeAnnotation;
-                if (returnType && paramType) {
-                  // TODO throw if mismatch
-                  inferred = returnType;
-                } else if (returnType) {
-                  (methods.set.node.params[0] as t.ArrayPattern | t.AssignmentPattern | t.Identifier | t.ObjectPattern | t.RestElement).typeAnnotation =
-                    t.cloneNode(returnType);
-                    inferred = returnType;
-                } else if (paramType) {
-                  methods.get.node.returnType = t.cloneNode(paramType);
-                  inferred = paramType;
-                } else {
-                  let inferred2 = inferFunctionType(methods.get, InferApproach.Default)[2];
-                  if (!inferred2) {
-                    throw path.buildCodeFrameError("At least one of getter and setter should have a type annotation");
-                  }
-                  inferred = inferred2;
-                  methods.get.node.returnType = inferred;
-                  (methods.set.node.params[0] as t.ArrayPattern | t.AssignmentPattern | t.Identifier | t.ObjectPattern | t.RestElement).typeAnnotation =
-                    t.cloneNode(inferred);
-                }
-              } else if (methods.set) {
-                let paramType = (methods.set.node.params[0] as t.ArrayPattern | t.AssignmentPattern | t.Identifier | t.ObjectPattern | t.RestElement).typeAnnotation;
-                if (!paramType) {
-                  throw methods.set.buildCodeFrameError("Setter parameter should have a type annotation");
-                }
-                inferred = paramType;
-              } else {
-                let returnType = methods.get!.node.returnType;
-                if (!returnType) {
-                  throw methods.get!.buildCodeFrameError("Getter should have a return type annotation");
-                }
-                inferred = returnType;
-              }
-              if (methods.get) {
-                const newNode = f(
-                  methods.get,
-                  /* TODO typeParameters */ null,
-                  [],
-                  inferred
-                );
-                methods.get.replaceWith(newNode);
-              }
-              if (methods.set) {
-                const newNode = f(
-                  methods.set,
-                  /* TODO typeParameters */ null,
-                  [methods.set.node.params[0]],
-                  null
-                );
-                methods.set.replaceWith(newNode);
-              }
-
-            }
-          }
           const gettersAndSetters: [t.Expression,
             { get?: NodePath<t.ClassMethod>, set?: NodePath<t.ClassMethod> }][] =
             getGettersAndSetters(
@@ -1314,6 +1316,7 @@ export default declare((api, opts: Options) => {
               child => child.isClassMethod() ? child : undefined);
           // console.log(`class ${path.node.id?.name}:`, gettersAndSetters)
           inferGetterAndSetterTypes(
+            path,
             gettersAndSetters,
             translateClassMethod,
           );
