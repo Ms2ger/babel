@@ -606,7 +606,7 @@ export default declare((api, opts: Options) => {
           let check = path.scope.getBinding("undefined");
           // TODO check it's real: You could use scope.hasBinding passing `noGlobals: true` to it
           console.log(`Found identifier undefined, binding=`, check)
-          console.log("all bindings:", path.scope.getAllBindings())
+          // console.log("all bindings:", path.scope.getAllBindings())
           // if (!check)
           return tsUndefinedKeyword();
         }
@@ -1179,14 +1179,21 @@ export default declare((api, opts: Options) => {
         },
         exit(path) {
           function isSameExpression(a: t.Expression, b: t.Expression): boolean {
-            if (t.isIdentifier(a)) {
-              a = t.stringLiteral(a.name);
+            function stringify(e: t.Expression): string | undefined {
+              if (t.isIdentifier(e)) {
+                return e.name;
+              }
+              if (t.isStringLiteral(e)) {
+                return e.value;
+              }
+              if (t.isNumericLiteral(e)) {
+                return String(e.value);
+              }
+              return undefined;
             }
-            if (t.isIdentifier(b)) {
-              b = t.stringLiteral(b.name);
-            }
-            if (t.isStringLiteral(a) && t.isStringLiteral(b)) {
-              return a.value === b.value;
+            const astring = stringify(a), bstring = stringify(b);
+            if (astring !== undefined && bstring !== undefined) {
+              return astring === bstring;
             }
             const as = referenceToGlobalSymbol(a), bs = referenceToGlobalSymbol(b);
             if (as && bs && isSameExpression(as, bs)) {
