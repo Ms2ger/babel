@@ -518,6 +518,25 @@ export default declare((api, opts: Options) => {
       }
       case "ObjectExpression": {
         // TODO rm PrivateName
+        let gettersAndSetters = getGettersAndSetters<t.ObjectMethod, t.ObjectMethod | t.ObjectProperty | t.SpreadElement>(
+          path.get("properties"),
+          (prop) => prop.isObjectMethod() ? prop : undefined
+        );
+        function f(
+          path: NodePath<t.ObjectMethod>,
+          typeParameters: t.TSTypeParameterDeclaration | null | undefined,
+          params: (t.TSParameterProperty | t.FunctionParameter)[],
+          returnType: t.TSTypeAnnotation | null | undefined,
+        ): t.TSMethodSignature {
+          throw 7
+
+        }
+
+        inferGetterAndSetterTypes(
+          path,
+          gettersAndSetters,
+          f,
+        );
         let members = (path.get("properties") as NodePath<t.ObjectProperty | t.ObjectMethod | t.SpreadElement>[]).map((prop) => {
           // TODO factor out
           if (prop.isSpreadElement()) {
@@ -777,7 +796,7 @@ export default declare((api, opts: Options) => {
     }
     return gettersAndSetters;
   }
-  function inferGetterAndSetterTypes<T extends t.ObjectMethod | t.ClassMethod>(
+  function inferGetterAndSetterTypes<T extends t.ObjectMethod | t.ClassMethod, U extends t.Node>(
     outerPath: NodePath,
     gettersAndSetters: [t.Expression, { get?: NodePath<T>, set?: NodePath<T> }][],
     f: (
@@ -785,7 +804,7 @@ export default declare((api, opts: Options) => {
       typeParameters: t.TSTypeParameterDeclaration | null | undefined,
       params: (t.TSParameterProperty | t.FunctionParameter)[],
       returnType: t.TSTypeAnnotation | null | undefined,
-    ) => t.TSDeclareMethod
+    ) => U
   ) {
     for (const [_, methods] of gettersAndSetters) {
       let inferred: t.TSTypeAnnotation | t.TypeAnnotation /*TODO*/;
@@ -1336,6 +1355,23 @@ export default declare((api, opts: Options) => {
 
         },
       },
+      // ObjectExpression: {
+      //   enter() {},
+      //   exit(path) {
+      //     const gettersAndSetters: [t.Expression,
+      //       { get?: NodePath<t.ClassMethod>, set?: NodePath<t.ClassMethod> }][] =
+      //       getGettersAndSetters(
+      //         path.get("properties"),
+      //         child => child.isObjectMethod() ? child : undefined);
+      //     // console.log(`class ${path.node.id?.name}:`, gettersAndSetters)
+      //     inferGetterAndSetterTypes(
+      //       path,
+      //       gettersAndSetters,
+      //       translateClassMethod,
+      //     );
+
+      //   }
+      // },
       Function(path) {
         const { node } = path;
         console.log(generate(path.node).code)
