@@ -376,30 +376,31 @@ export default declare((api, opts: Options) => {
     ]
   }
 
-  function isLiteralOrCloseEnough(e: t.Expression): t.Expression | undefined {
-    if (isLiteral(e) && !isNullLiteral(e)) {
-      if (isTemplateLiteral(e)) {
-        return stringLiteral(ensureConstantTemplateLiteral(e));
+  function isLiteralOrCloseEnough(e: NodePath<t.Expression>): t.Expression | undefined {
+    // TODO: be more consistent about cloning
+    if (isLiteral(e.node) && !isNullLiteral(e.node)) {
+      if (isTemplateLiteral(e.node)) {
+        return stringLiteral(ensureConstantTemplateLiteral(e.node));
       }
-      return e;
+      return e.node;
     }
-    if (isUnaryExpression(e)) {
-      const {operator: op, argument: arg} = e;
+    if (isUnaryExpression(e.node)) {
+      const {operator: op, argument: arg} = e.node;
       // TODO: These have been checked in inferType already.
       // Consider merging this code into inferType somehow.
       if (op === "+") {
         if (arg.type !== "NumericLiteral") {
-          throw new Error(`Unary operator ${op} not supported with argument ${arg}`);
+          throw e.buildCodeFrameError(`Unary operator ${op} not supported with argument ${arg}`);
         }
         return t.cloneNode(arg);
       }
       if (op === "-") {
         if (arg.type !== "NumericLiteral" && arg.type !== "BigIntLiteral") {
-          throw new Error(`Unary operator ${op} not supported with argument ${arg}`);
+          throw e.buildCodeFrameError(`Unary operator ${op} not supported with argument ${arg}`);
         }
-        return t.cloneNode(e);
+        return t.cloneNode(e.node);
       }
-      throw new Error(`Unary operator ${op} not supported`);
+      throw e.buildCodeFrameError(`Unary operator ${op} not supported`);
     }
     return undefined;
   }
@@ -628,7 +629,7 @@ export default declare((api, opts: Options) => {
     const key = path.get("key");
     if (node.computed) {
       // TODO verify if this is missing any allowed case.
-      if (isLiteralOrCloseEnough(key.node)) {
+      if (isLiteralOrCloseEnough(key)) {
 
       } else if (referenceToGlobalSymbol(key.node)) {
 
@@ -1008,7 +1009,7 @@ export default declare((api, opts: Options) => {
               id.typeAnnotation = t.tsTypeAnnotation(inferred);
               init = undefined;
             } else {
-              const e = isLiteralOrCloseEnough(initPath.node);
+              const e = isLiteralOrCloseEnough(initPath);
               if (e === undefined) {
                 // export declare const a: 7;
                 id.typeAnnotation = t.tsTypeAnnotation(inferred);
@@ -1049,7 +1050,7 @@ export default declare((api, opts: Options) => {
         if (path.node.computed) {
           // TODO verify if this is missing any allowed case.
           let key = path.get("key");
-          if (isLiteralOrCloseEnough(key.node)) {
+          if (isLiteralOrCloseEnough(key)) {
 
           } else if (referenceToGlobalSymbol(key.node)) {
 
@@ -1071,7 +1072,7 @@ export default declare((api, opts: Options) => {
             throw path.buildCodeFrameError("Found class property without type annotation or value")
           }
           if (path.node.readonly && !path.node.optional) {
-            const newValue = isLiteralOrCloseEnough(valuePath.node);
+            const newValue = isLiteralOrCloseEnough(valuePath);
             if (newValue !== undefined) {
               path.node.value = newValue;
               return;
