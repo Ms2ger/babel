@@ -965,12 +965,13 @@ export default declare((api, opts: Options) => {
         if (seen.has(path.node)) {
           return;
         }
+        // TODO replace by liveness check
+        const [isExport, isDefaultExport] = isExported(path);
         // console.log("VariableDeclaration:", generate(path.node).code);
         // console.log("VariableDeclaration: before=", path.node.declarations)
         for (const declPath of path.get("declarations")) {
           const decl = declPath.node;
           // TODO replace by liveness check
-          let [isExport, isDefaultExport] = isExported(path);
           if (!(isExport || isDefaultExport ||
               (isIdentifier(decl.id) && isReachableFromExport(decl.id.name, path.scope)))) {
             console.log(`Removing ${path.node.kind} ${decl.id.name}`)
@@ -997,7 +998,8 @@ export default declare((api, opts: Options) => {
               throw declPath.buildCodeFrameError(`Type annotation required for ${path.node.kind} ${decl.id.name}`);
             }
             // TODO clean up
-            if (isTSAsExpression(decl.init) && isTSTypeReference(decl.init.typeAnnotation) && decl.init.typeAnnotation.typeName.name === "const") {
+            const initPath = declPath.get("init");
+            if (isTSAsExpression(initPath.node) && isTSTypeReference(initPath.node.typeAnnotation) && initPath.node.typeAnnotation.typeName.name === "const") {
               // export declare const a: 7;
               id.typeAnnotation = t.tsTypeAnnotation(inferred);
               init = undefined;
@@ -1006,7 +1008,7 @@ export default declare((api, opts: Options) => {
               id.typeAnnotation = t.tsTypeAnnotation(inferred);
               init = undefined;
             } else {
-              const e = isLiteralOrCloseEnough(decl.init);
+              const e = isLiteralOrCloseEnough(initPath.node);
               if (e === undefined) {
                 // export declare const a: 7;
                 id.typeAnnotation = t.tsTypeAnnotation(inferred);
@@ -1194,7 +1196,7 @@ export default declare((api, opts: Options) => {
           let gettersAndSetters: [t.Expression,
               { get?: NodePath<t.ClassMethod>, set?: NodePath<t.ClassMethod> }][] = [];
           path.get("body.body").forEach((child, idx) => {
-            console.log(`Class ${path.node.id?.name} field ${idx}`, child.node)
+            // console.log(`Class ${path.node.id?.name} field ${idx}`, child.node)
             if (!child.isClassMethod()) {
               return;
             }
@@ -1223,7 +1225,7 @@ export default declare((api, opts: Options) => {
               gettersAndSetters.push([node.key, methods]);
             }
           });
-          console.log(`class ${path.node.id?.name}:`, gettersAndSetters)
+          // console.log(`class ${path.node.id?.name}:`, gettersAndSetters)
           for (const [_, methods] of gettersAndSetters) {
             let inferred: t.TSTypeAnnotation | t.TypeAnnotation /*TODO*/;
             if (methods.get && methods.set) {
