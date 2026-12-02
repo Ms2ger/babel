@@ -439,16 +439,16 @@ export default declare((api, opts: Options) => {
 
     if (isArrayExpression(path.node)) {
       if (approach !== InferApproach.Const) {
-        throw new Error("Can't infer array type unless it's const")
+        throw path.buildCodeFrameError("Can't infer array type unless it's const")
       }
       let elementTypes: t.TSType[] = [];
       for (const elt of path.get("elements")) {
         if (elt.isSpreadElement()) {
-          throw new Error("Can't infer array type with spread element")
+          throw path.buildCodeFrameError("Can't infer array type with spread element")
         }
         let inferred = elt.node ? inferType(elt, approach) : tsUndefinedKeyword();
         if (!inferred) {
-          throw new Error("Can't infer type for array element");
+          throw path.buildCodeFrameError("Can't infer type for array element");
         }
         elementTypes.push(
           inferred
@@ -525,11 +525,13 @@ export default declare((api, opts: Options) => {
         function f(
           path: NodePath<t.ObjectMethod>,
           typeParameters: t.TSTypeParameterDeclaration | null | undefined,
-          params: (t.TSParameterProperty | t.FunctionParameter)[],
+          params: t.FunctionParameter[],
           returnType: t.TSTypeAnnotation | null | undefined,
-        ): t.TSMethodSignature {
-          throw 7
-
+        ): undefined {
+          console.log(`Setting updated types for ${generate(path.node).code}`)
+          path.node.typeParameters = typeParameters;
+          path.node.params = params;
+          path.node.returnType = returnType;
         }
 
         inferGetterAndSetterTypes(
@@ -559,10 +561,10 @@ export default declare((api, opts: Options) => {
               const {operator: op, argument: arg} = key;
               // These seem to be the only cases ts supports.
               if (op !== "+" && op !== "-") {
-                throw path.buildCodeFrameError(`Unary operator ${op} not supported`);
+                throw prop.buildCodeFrameError(`Unary operator ${op} not supported`);
               }
               if (arg.type !== "NumericLiteral") {
-                throw path.buildCodeFrameError(`Unary operator ${op} not supported with argument ${arg}`);
+                throw prop.buildCodeFrameError(`Unary operator ${op} not supported with argument ${arg}`);
               }
               if (op === "+") {
                 // Drop the `+` entirely
@@ -579,14 +581,14 @@ export default declare((api, opts: Options) => {
               key = t.memberExpression(t.identifier("Symbol"), symbol);
               computed = true;
             } else {
-              throw path.buildCodeFrameError(`Unexpected property key ${generate(key).code}`)
+              throw prop.buildCodeFrameError(`Unexpected property key ${generate(key).code}`)
             }
           }
           let signature;
           if (prop.isObjectMethod()) {
             let [typeParameters, params, returnType] = inferFunctionType(prop, approach)
             if (!returnType) {
-              throw path.buildCodeFrameError(`Explicit return type is required for method ${generate(key).code}`)
+              throw prop.buildCodeFrameError(`Explicit return type is required for method ${generate(key).code}`)
             }
             signature = tsMethodSignature(
               key,
@@ -604,7 +606,7 @@ export default declare((api, opts: Options) => {
               approach === InferApproach.Const ? InferApproach.Const : InferApproach.Widen // XXX check approach
             );
             if (!inferred) {
-              throw path.buildCodeFrameError(`Untyped property in object literal (${generate(key).code})`)
+              throw prop.buildCodeFrameError(`Untyped property in object literal (${generate(key).code})`)
             }
             signature = tsPropertySignature(
               key,
@@ -802,9 +804,9 @@ export default declare((api, opts: Options) => {
     f: (
       path: NodePath<T>,
       typeParameters: t.TSTypeParameterDeclaration | null | undefined,
-      params: (t.TSParameterProperty | t.FunctionParameter)[],
+      params: t.FunctionParameter[],
       returnType: t.TSTypeAnnotation | null | undefined,
-    ) => U
+    ) => undefined
   ) {
     for (const [_, methods] of gettersAndSetters) {
       let inferred: t.TSTypeAnnotation | t.TypeAnnotation /*TODO*/;
@@ -846,24 +848,21 @@ export default declare((api, opts: Options) => {
         inferred = returnType;
       }
       if (methods.get) {
-        const newNode = f(
+        f(
           methods.get,
           /* TODO typeParameters */ null,
           [],
           inferred
         );
-        methods.get.replaceWith(newNode);
       }
       if (methods.set) {
-        const newNode = f(
+        f(
           methods.set,
           /* TODO typeParameters */ null,
           [methods.set.node.params[0]],
           null
         );
-        methods.set.replaceWith(newNode);
       }
-
     }
   }
 
@@ -1337,7 +1336,10 @@ export default declare((api, opts: Options) => {
           inferGetterAndSetterTypes(
             path,
             gettersAndSetters,
-            translateClassMethod,
+            (accessor, typeParameters, params, returnType) => {
+              const newNode = translateClassMethod(accessor, typeParameters, params, returnType);
+              accessor.replaceWith(newNode);
+            },
           );
           //   const getterOrSetter = gettersAndSetters.get(node.key);
           //   if (getterOrSetter) {
