@@ -339,6 +339,7 @@ export default declare((api, opts: Options) => {
         }
         return body;
       }
+      // TODO: this should traverse the entire function body, not just the top level.
       const statements: NodePath<t.Statement>[] = body.get("body");
       let returns: NodePath<t.ReturnStatement>[] = statements.filter(
         t => t.isReturnStatement()
