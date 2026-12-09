@@ -461,10 +461,10 @@ export default declare((api, opts: Options) => {
 
     switch (path.node.type) {
       case "TemplateLiteral": {
-        let string = ensureConstantTemplateLiteral(path.node);
         if (approach === InferApproach.Widen) {
           return tsStringKeyword();
         }
+        let string = ensureConstantTemplateLiteral(path.node);
         return tsLiteralType(stringLiteral(string));
       }
       case "UnaryExpression": {
