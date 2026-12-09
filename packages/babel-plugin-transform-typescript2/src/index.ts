@@ -764,7 +764,7 @@ export default declare((api, opts: Options) => {
     fields: NodePath<U>[],
     f: (v: NodePath<U>) => NodePath<T> | undefined
   ): [t.Expression, { get?: NodePath<T>, set?: NodePath<T> }][] {
-    const gettersAndSetters: [t.Expression, { get?: NodePath<T>, set?: NodePath<T> }][] = [];
+    const gettersAndSetters: [t.Expression, { static: boolean, get?: NodePath<T>, set?: NodePath<T> }][] = [];
     for (const field of fields) {
       const child = f(field);
       if (!child) {
@@ -775,8 +775,9 @@ export default declare((api, opts: Options) => {
         continue;
       }
       let found = false;
+      let static_ = isClassMethod(node) ? node.static : false;
       for (const [key, methods] of gettersAndSetters) {
-        if (isSameExpression(key, node.key)) {
+        if (methods.static === static_ && isSameExpression(key, node.key)) {
           found = true;
           if (node.kind === "get") {
             methods.get = child;
@@ -786,7 +787,9 @@ export default declare((api, opts: Options) => {
         }
       }
       if (!found) {
-        const methods: { get?: NodePath<T>, set?: NodePath<T> } = {};
+        const methods: { static: boolean, get?: NodePath<T>, set?: NodePath<T> } = {
+          static: static_
+        };
         if (node.kind === "get") {
           methods.get = child;
         } else {
