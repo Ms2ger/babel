@@ -4,3 +4,9 @@ export function f() {
   })();
   return `Hello, world!`;
 }
+export function g() {
+  function a() {
+    return 1;
+  }
+  return `Hello, world!`;
+}

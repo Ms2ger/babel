@@ -188,6 +188,32 @@ function referenceToGlobalSymbol(key: t.Expression): t.Expression | undefined {
   return undefined;
 }
 
+function getOnlyReturn(declaration: NodePath<t.Function>): NodePath<t.Expression> | undefined {
+  let body: NodePath<t.BlockStatement | t.Expression> = declaration.get("body");
+  if (body.isExpression()) {
+    if (!declaration.isArrowFunctionExpression()) {
+      throw new Error("How did this get here?")
+    }
+    return body;
+  }
+  const returns: NodePath<t.ReturnStatement>[] = [];
+  body.traverse({
+    Function(path) {
+      path.skip();
+    },
+    ReturnStatement(path, state) {
+      state.push(path);
+    },
+  }, returns);
+  if (returns.length === 1) {
+    const ret = returns[0];
+    if (ret.parentPath !== body) {
+      return undefined;
+    }
+    return ret.get("argument") ?? undefined;
+  }
+}
+
 export default declare((api, opts: Options) => {
   // `@babel/core` and `@babel/types` are bundled in some downstream libraries.
   // Ref: https://github.com/babel/babel/issues/15089
@@ -331,23 +357,6 @@ export default declare((api, opts: Options) => {
       (t.ArrayPattern | t.Identifier | t.ObjectPattern | t.RestElement)[], // TODO review - all of those?
       t.TSTypeAnnotation | null | undefined
   ] {
-    function getOnlyReturn(declaration: NodePath<t.Function>): NodePath<t.Expression> | undefined {
-      let body: NodePath<t.BlockStatement | t.Expression> = declaration.get("body");
-      if (body.isExpression()) {
-        if (!declaration.isArrowFunctionExpression()) {
-          throw new Error("How did this get here?")
-        }
-        return body;
-      }
-      // TODO: this should traverse the entire function body, not just the top level.
-      const statements: NodePath<t.Statement>[] = body.get("body");
-      let returns: NodePath<t.ReturnStatement>[] = statements.filter(
-        t => t.isReturnStatement()
-      );
-      if (returns.length === 1) {
-        return returns[0].get("argument") ?? undefined;
-      }
-    }
     for (const param of declaration.get("params")) {
       if (!param.isFunctionParameter()) {
         throw param.buildCodeFrameError(`Unexpected parameter property`)
@@ -1051,7 +1060,7 @@ export default declare((api, opts: Options) => {
           // dts("FunctionDeclaration", `function ${node.id?.name ?? ""}(): `);
           let [typeParameters, params, returnType] = inferFunctionType(path, InferApproach.Default);
           if (!returnType) {
-            throw new Error(`Must declare the return type of function ${node.id?.name ?? ""}`);
+            throw path.buildCodeFrameError(`Must declare the return type of function ${node.id?.name ?? ""}`);
           }
           let newNode = t.tsDeclareFunction(
             t.cloneNode(node.id),
