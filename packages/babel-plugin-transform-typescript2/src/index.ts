@@ -527,7 +527,6 @@ export default declare((api, opts: Options) => {
         return tsNullKeyword();
       }
       case "ObjectExpression": {
-        // TODO rm PrivateName
         let gettersAndSetters = getGettersAndSetters<t.ObjectMethod, t.ObjectMethod | t.ObjectProperty | t.SpreadElement>(
           path.get("properties"),
           (prop) => prop.isObjectMethod() ? prop : undefined
@@ -811,7 +810,7 @@ export default declare((api, opts: Options) => {
     }
     return gettersAndSetters;
   }
-  function inferGetterAndSetterTypes<T extends t.ObjectMethod | t.ClassMethod, U extends t.Node>(
+  function inferGetterAndSetterTypes<T extends t.ObjectMethod | t.ClassMethod | t.TSMethodSignature, U extends t.Node>(
     outerPath: NodePath,
     gettersAndSetters: [t.Expression, { get?: NodePath<T>, set?: NodePath<T> }][],
     f: (
@@ -836,7 +835,7 @@ export default declare((api, opts: Options) => {
         } else if (paramType) {
           methods.get.node.returnType = t.cloneNode(paramType);
           inferred = paramType;
-        } else {
+        } else if (!methods.get.isTSMethodSignature()) {
           let inferred2 = inferFunctionType(methods.get, InferApproach.Default)[2];
           if (!inferred2) {
             // TODO: this points to the class/object. Maybe pointing at either getter or setter would be better.
@@ -846,6 +845,8 @@ export default declare((api, opts: Options) => {
           methods.get.node.returnType = inferred;
           (methods.set.node.params[0] as t.ArrayPattern | t.AssignmentPattern | t.Identifier | t.ObjectPattern | t.RestElement).typeAnnotation =
             t.cloneNode(inferred);
+        } else {
+          throw outerPath.buildCodeFrameError("At least one of getter and setter should have a type annotation");
         }
       } else if (methods.set) {
         let paramType = (methods.set.node.params[0] as t.ArrayPattern | t.AssignmentPattern | t.Identifier | t.ObjectPattern | t.RestElement).typeAnnotation;
@@ -1083,14 +1084,27 @@ export default declare((api, opts: Options) => {
         // TODO not unreached
       },
       TSTypeAliasDeclaration(path) {
-        // TODO not unreached
-        path.skip();
       },
       TSType({node}) {
       },
       TSDeclareFunction(path) {
         // TODO
       },
+      TSTypeLiteral(path) {
+        const gettersAndSetters = getGettersAndSetters(
+          path.get("members"), (member) => member.isTSMethodSignature() ? member : undefined
+        );
+        console.log(gettersAndSetters)
+        inferGetterAndSetterTypes(
+          path,
+          gettersAndSetters,
+          (accessor, typeParameters, params, returnType) => {
+            // .
+            // const newNode = translateClassMethod(accessor, typeParameters, params, returnType);
+            // accessor.replaceWith(newNode);
+          },
+        );
+    },
 
       TSDeclareMethod(path) {
         let node = path.node;
